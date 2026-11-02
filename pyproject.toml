@@ -20,7 +20,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+bench = [
+    "polars>=1.0",
+]
 dev = [
+    "polars>=1.0",
     "pytest>=8.0",
     "ruff>=0.6",
 ]

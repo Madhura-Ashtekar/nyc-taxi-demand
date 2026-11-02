@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Annotated
@@ -23,6 +24,7 @@ from taxidemand.ingest import (
 from taxidemand.ingest.pipeline import MANIFEST_NAME
 from taxidemand.lakehouse import (
     build_bronze,
+    build_gold,
     build_silver,
     quality_report,
     write_catalog,
@@ -40,6 +42,8 @@ app.add_typer(ingest_app, name="ingest")
 app.add_typer(bronze_app, name="bronze")
 silver_app = typer.Typer(help="Clean bronze trips into the unified silver layer.")
 app.add_typer(silver_app, name="silver")
+gold_app = typer.Typer(help="Build the zone × hour demand panel and benchmark engines.")
+app.add_typer(gold_app, name="gold")
 
 _state: dict[str, Settings] = {}
 
@@ -187,7 +191,7 @@ def bronze_build(
         typer.echo(f"zones: {report.zones} rows")
     for key, err in report.failed.items():
         typer.echo(f"  FAILED {key}: {err}", err=True)
-    catalog = write_catalog(bronze, s.lakehouse, data.layer("silver"))
+    catalog = write_catalog(bronze, s.lakehouse, data.layer("silver"), data.layer("gold"))
     typer.echo(f"catalog: {catalog}")
     if not report.ok:
         raise typer.Exit(1)
@@ -242,9 +246,66 @@ def silver_build(
     for key, err in report.failed.items():
         typer.echo(f"  FAILED {key}: {err}", err=True)
     _, md = write_cleaning_report(report, silver)
-    catalog = write_catalog(bronze, s.lakehouse, silver)
+    catalog = write_catalog(bronze, s.lakehouse, silver, data.layer("gold"))
     typer.echo(f"report: {md}\ncatalog: {catalog}")
     if not report.ok:
+        raise typer.Exit(1)
+
+
+@gold_app.command("build")
+def gold_build(
+    service: ServiceOpt = None,
+    start: StartOpt = None,
+    end: EndOpt = None,
+    force: Annotated[bool, typer.Option(help="Rebuild months that are up to date.")] = False,
+) -> None:
+    """Aggregate silver trips into the zero-filled zone × hour demand panel, per month."""
+    s = _state["settings"]
+    data = _scope(service, start, end)
+    silver, gold = data.layer("silver"), data.layer("gold")
+    report = build_gold(silver, gold, data.services, data.months(), s.lakehouse, force=force)
+    typer.echo(report.summary())
+    for p in report.partitions:
+        typer.echo(
+            f"{p.month}: {p.rows:,} zone-hours, {p.pickups:,} pickups "
+            f"({', '.join(p.services)}), {p.zero_rate:.1%} zero, {p.unzoned:,} unzoned"
+        )
+    for month, err in report.failed.items():
+        typer.echo(f"  FAILED {month}: {err}", err=True)
+    catalog = write_catalog(data.layer("bronze"), s.lakehouse, silver, gold)
+    typer.echo(f"catalog: {catalog}")
+    if not report.ok:
+        raise typer.Exit(1)
+
+
+@gold_app.command("benchmark")
+def gold_benchmark(
+    month: Annotated[str, typer.Option(help="Month to benchmark, YYYY-MM.")],
+    service: ServiceOpt = None,
+    repeats: Annotated[int, typer.Option(min=1, help="Timed runs per engine.")] = 5,
+) -> None:
+    """Time DuckDB and Polars computing the same zero-filled panel; results must match."""
+    from taxidemand.lakehouse.benchmark import run_benchmark
+    from taxidemand.lakehouse.silver import silver_path
+
+    s = _state["settings"]
+    data = _scope(service, month, month)
+    silver = data.layer("silver")
+    files = [
+        silver_path(silver, svc, month)
+        for svc in data.services
+        if silver_path(silver, svc, month).exists()
+    ]
+    if not files:
+        typer.echo(f"no silver data for {month}; run `taxidemand silver build` first", err=True)
+        raise typer.Exit(1)
+    result = run_benchmark(files, month, s.lakehouse, repeats=repeats)
+    out = data.layer("gold") / "_benchmark" / f"{month}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    typer.echo(result.summary())
+    typer.echo(f"saved: {out}")
+    if not result.results_match:
         raise typer.Exit(1)
 
 

@@ -12,6 +12,7 @@ from taxidemand.lakehouse.contracts import CONTRACTS, UNIFIED_COLUMNS, quote
 CATALOG_NAME = "lakehouse.duckdb"
 ZONES_FILE = Path("zones", "taxi_zones.parquet")
 REJECTS_DIR = "_rejects"
+DEMAND_DIR = "demand"
 SILVER_VIEWS = {"silver_trips": "trips", "silver_rejects": REJECTS_DIR}
 
 
@@ -51,12 +52,16 @@ def present_services(bronze_dir: Path) -> list[str]:
 
 
 def register_views(
-    con: duckdb.DuckDBPyConnection, bronze_dir: Path, silver_dir: Path | None = None
+    con: duckdb.DuckDBPyConnection,
+    bronze_dir: Path,
+    silver_dir: Path | None = None,
+    gold_dir: Path | None = None,
 ) -> list[str]:
     """Create one view per service, a unified ``trips`` view and ``zones``; return their names.
 
     With ``silver_dir``, cleaned trips and their rejects are exposed as ``silver_trips`` and
-    ``silver_rejects`` (all services, with ``service``/``month`` partition columns). Paths are
+    ``silver_rejects`` (all services, with ``service``/``month`` partition columns); with
+    ``gold_dir``, the zone × hour panel is exposed as ``demand``. Paths are
     absolute, so a persisted catalog keeps working from any working directory.
     """
     views, unions = [], []
@@ -83,10 +88,24 @@ def register_views(
                 glob = root / "service=*" / "month=*" / "*.parquet"
                 con.execute(f"CREATE OR REPLACE VIEW {view} AS SELECT * FROM {scan(glob)}")
                 views.append(view)
+    if gold_dir is not None:
+        root = gold_dir.resolve() / DEMAND_DIR
+        if any(root.glob("month=*/*.parquet")):
+            glob = literal(root / "month=*" / "*.parquet")
+            con.execute(
+                "CREATE OR REPLACE VIEW demand AS SELECT * FROM "
+                f"read_parquet({glob}, hive_partitioning = true, hive_types = {{'month': VARCHAR}})"
+            )
+            views.append("demand")
     return views
 
 
-def write_catalog(bronze_dir: Path, cfg: LakehouseConfig, silver_dir: Path | None = None) -> Path:
+def write_catalog(
+    bronze_dir: Path,
+    cfg: LakehouseConfig,
+    silver_dir: Path | None = None,
+    gold_dir: Path | None = None,
+) -> Path:
     """Persist the views in ``bronze_dir/lakehouse.duckdb`` for ad-hoc ``duckdb`` sessions."""
     path = bronze_dir / CATALOG_NAME
     with connect(cfg, path) as con:
@@ -95,5 +114,5 @@ def write_catalog(bronze_dir: Path, cfg: LakehouseConfig, silver_dir: Path | Non
         ).fetchall()
         for (name,) in existing:
             con.execute(f"DROP VIEW {quote(name)}")
-        register_views(con, bronze_dir, silver_dir)
+        register_views(con, bronze_dir, silver_dir, gold_dir)
     return path
