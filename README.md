@@ -30,7 +30,7 @@ flowchart LR
 ## Quickstart
 
 ```bash
-make setup          # creates .venv (Python 3.12) and installs the package
+make setup          # creates .venv (Python 3.12), installs the package + dev tools
 make check          # lint + tests
 .venv/bin/taxidemand config show
 ```
@@ -108,6 +108,43 @@ changing them rebuilds only the affected partitions.
 Both months clean in about a second; the full breakdown is written to
 `data/silver/_cleaning/report.md`, and the catalog gains `silver_trips` and `silver_rejects` views.
 
+## Gold layer: the demand panel
+
+Gold aggregates silver into the table the models train on: **one row per taxi zone per hour**,
+263 zones × every hour of the month, with pickups and dropoffs (total and per service) and the
+mean distance, duration and fare of each zone-hour's trips. Zone-hours without trips are present
+as zeros, so models see true zero demand rather than gaps; per-service columns are NULL for
+services that were not built, so a missing dataset is never mistaken for zero demand. Each month
+reconciles exactly with silver (`pickups in grid + pickups in unknown zones = silver trips`).
+
+```bash
+.venv/bin/taxidemand gold build -s yellow -s green --start 2024-01 --end 2024-01
+.venv/bin/taxidemand gold benchmark --month 2024-01        # DuckDB vs Polars
+```
+
+January 2024 (yellow + green): 195,672 zone-hours holding 2,939,776 pickups (10,285 more had
+unknown zones), built in under half a second. 59% of zone-hours are zero — demand is sparse and
+concentrated: the busiest zone-hour is Midtown Center at 6 pm on 24 January with 722 pickups,
+average demand bottoms out around 4 am and peaks in the late afternoon.
+
+TLC timestamps are naive local times and the panel keeps that clock, so the spring-forward hour
+is empty by construction and the fall-back hour holds two real hours; the feature layer will
+account for both.
+
+**DuckDB vs Polars.** `gold benchmark` computes the same zero-filled pickups panel in both
+engines straight from the silver Parquet, checks the two results are identical row for row, then
+times each (one warm-up, median of N runs, DuckDB's connection opened outside the timed region):
+
+| January 2024, 2.94M trips → 195,672 zone-hours | median | best |
+|---|---:|---:|
+| Polars (lazy) | 9.7 ms | 9.5 ms |
+| DuckDB | 17.4 ms | 17.0 ms |
+
+At a single month Polars is about 1.8× faster on this aggregation. The pipeline stays on DuckDB
+because the layers are defined in SQL against schema contracts, it streams larger-than-memory
+scans with a memory cap, and the catalog it writes is queryable directly; the benchmark is there
+to re-check that trade-off as the data grows.
+
 ## Layout
 
 ```
@@ -116,7 +153,7 @@ src/taxidemand/
 ├── config.py           typed settings
 ├── cli.py              `taxidemand` command
 ├── ingest/             sources, streaming downloader, manifest, pipeline
-└── lakehouse/          schema contracts, bronze build, silver cleaning, catalog, reports
+└── lakehouse/          contracts, bronze, silver, gold panel, catalog, benchmark
 tests/                  unit tests (offline; HTTP is mocked, data is synthetic)
 ```
 
