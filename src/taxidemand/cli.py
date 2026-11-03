@@ -44,6 +44,8 @@ silver_app = typer.Typer(help="Clean bronze trips into the unified silver layer.
 app.add_typer(silver_app, name="silver")
 gold_app = typer.Typer(help="Build the zone × hour demand panel and benchmark engines.")
 app.add_typer(gold_app, name="gold")
+eda_app = typer.Typer(help="Exploratory analysis of the demand panel.")
+app.add_typer(eda_app, name="eda")
 
 _state: dict[str, Settings] = {}
 
@@ -307,6 +309,40 @@ def gold_benchmark(
     typer.echo(f"saved: {out}")
     if not result.results_match:
         raise typer.Exit(1)
+
+
+@eda_app.command("report")
+def eda_report(
+    service: ServiceOpt = None,
+    start: StartOpt = None,
+    end: EndOpt = None,
+    out: Annotated[Path, typer.Option(help="Reports go to <out>/<period>/.")] = Path("docs/eda"),
+) -> None:
+    """Write figures, tables and findings for a period (needs the `analysis` extra)."""
+    try:
+        from taxidemand.analysis import build_report, period_slug
+    except ImportError as exc:
+        typer.echo(f"{exc}; install with: pip install 'taxidemand[analysis]'", err=True)
+        raise typer.Exit(1) from exc
+    from taxidemand.lakehouse import connect, register_views
+
+    s = _state["settings"]
+    data = _scope(service, start, end)
+    months = data.months()
+    target = out / period_slug(months)
+    shapes = sorted((data.layer("raw") / "zones" / "shapes").rglob("*.shp"))
+    with connect(s.lakehouse) as con:
+        views = register_views(con, data.layer("bronze"), data.layer("silver"), data.layer("gold"))
+        if "demand" not in views or "silver_trips" not in views:
+            typer.echo(
+                "no gold/silver data; run the bronze, silver and gold builds first", err=True
+            )
+            raise typer.Exit(1)
+        findings = build_report(con, months, target, shapes[0] if shapes else None)
+    typer.echo(
+        f"{findings.period}: {findings.pickups:,} pickups, {len(findings.figures)} figures, "
+        f"{len(findings.holidays)} holidays → {target / 'README.md'}"
+    )
 
 
 if __name__ == "__main__":

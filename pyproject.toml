@@ -23,8 +23,14 @@ dependencies = [
 bench = [
     "polars>=1.0",
 ]
-dev = [
+analysis = [
+    "geopandas>=1.0",
+    "holidays>=0.50",
+    "matplotlib>=3.8",
     "polars>=1.0",
+]
+dev = [
+    "taxidemand[analysis,bench]",
     "pytest>=8.0",
     "ruff>=0.6",
 ]
