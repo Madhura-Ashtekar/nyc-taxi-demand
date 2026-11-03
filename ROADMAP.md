@@ -10,7 +10,7 @@ probabilistic & hierarchical forecasts → served, monitored model.
 - [x] 3. Bronze layer: partitioned Parquet in DuckDB, schema contracts and a data-quality report
 - [x] 4. Silver layer: cleaning rules (impossible durations/distances/fares, out-of-period timestamps, duplicates) with tests
 - [x] 5. Gold layer: zone × hour demand panel with zero-filling; DuckDB vs Polars benchmark
-- [ ] 6. Exploratory analysis: seasonality, holidays, spatial heatmaps, service-mix shifts
+- [x] 6. Exploratory analysis: seasonality, holidays, spatial heatmaps, service-mix shifts
 
 ## Phase 2 — Features
 - [ ] 7. Exogenous data: hourly historical weather (Open-Meteo archive) and US/NY holiday calendar

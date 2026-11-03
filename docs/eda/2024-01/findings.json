@@ -1,0 +1,278 @@
+{
+  "period": "January 2024",
+  "months": [
+    "2024-01"
+  ],
+  "services": [
+    "yellow",
+    "green",
+    "fhvhv"
+  ],
+  "hours": 744,
+  "pickups": 22601027,
+  "zero_share": 0.04696635185412323,
+  "service_totals": [
+    {
+      "service": "yellow",
+      "trips": 2885184,
+      "share": 0.12765720778971681
+    },
+    {
+      "service": "green",
+      "trips": 54592,
+      "share": 0.0024154654565033706
+    },
+    {
+      "service": "fhvhv",
+      "trips": 19661251,
+      "share": 0.8699273267537798
+    }
+  ],
+  "seasonality": {
+    "r2_hour_of_week": 0.872427973482744,
+    "acf_1h": 0.9141092196317703,
+    "acf_24h": 0.780536211355612,
+    "acf_168h": 0.8836026721772078
+  },
+  "peak": {
+    "dow": 6,
+    "hod": 19,
+    "mean_pickups": 57506.75,
+    "n": 4
+  },
+  "trough": {
+    "dow": 2,
+    "hod": 3,
+    "mean_pickups": 4594.6,
+    "n": 5
+  },
+  "zone_r2_median": 0.8359030447004527,
+  "zones_r2_counted": 250,
+  "holidays": [
+    {
+      "day": "2024-01-01",
+      "name": "New Year's Day",
+      "weekday": "Mon",
+      "trips": 717805,
+      "baseline": 635324.0,
+      "change": 0.12982509711580237
+    },
+    {
+      "day": "2024-01-15",
+      "name": "Martin Luther King Jr. Day",
+      "weekday": "Mon",
+      "trips": 635593,
+      "baseline": 635324.0,
+      "change": 0.00042340601016177537
+    }
+  ],
+  "concentration": {
+    "gini": 0.5044845429221159,
+    "top10_share": 0.1537594287197657,
+    "zones_for_half": 49,
+    "zones_without_pickups": 2
+  },
+  "top_zones": [
+    {
+      "zone_id": 132,
+      "borough": "Queens",
+      "zone": "JFK Airport",
+      "pickups": 511739,
+      "share": 0.02264228966232375
+    },
+    {
+      "zone_id": 138,
+      "borough": "Queens",
+      "zone": "LaGuardia Airport",
+      "pickups": 432806,
+      "share": 0.01914983774852355
+    },
+    {
+      "zone_id": 161,
+      "borough": "Manhattan",
+      "zone": "Midtown Center",
+      "pickups": 383787,
+      "share": 0.016980954007090033
+    },
+    {
+      "zone_id": 230,
+      "borough": "Manhattan",
+      "zone": "Times Sq/Theatre District",
+      "pickups": 349936,
+      "share": 0.01548319021078113
+    },
+    {
+      "zone_id": 79,
+      "borough": "Manhattan",
+      "zone": "East Village",
+      "pickups": 334572,
+      "share": 0.014803398093369828
+    },
+    {
+      "zone_id": 237,
+      "borough": "Manhattan",
+      "zone": "Upper East Side South",
+      "pickups": 307015,
+      "share": 0.013584117217328221
+    },
+    {
+      "zone_id": 68,
+      "borough": "Manhattan",
+      "zone": "East Chelsea",
+      "pickups": 295797,
+      "share": 0.013087768091246474
+    },
+    {
+      "zone_id": 236,
+      "borough": "Manhattan",
+      "zone": "Upper East Side North",
+      "pickups": 295604,
+      "share": 0.013079228656290708
+    },
+    {
+      "zone_id": 234,
+      "borough": "Manhattan",
+      "zone": "Union Sq",
+      "pickups": 293047,
+      "share": 0.012966092204571058
+    },
+    {
+      "zone_id": 164,
+      "borough": "Manhattan",
+      "zone": "Midtown South",
+      "pickups": 270818,
+      "share": 0.011982552828240947
+    }
+  ],
+  "mix_by_borough": [
+    {
+      "borough": "Bronx",
+      "service": "yellow",
+      "trips": 6497,
+      "share": 0.002734832769837956
+    },
+    {
+      "borough": "Bronx",
+      "service": "green",
+      "trips": 786,
+      "share": 0.00033085709667425475
+    },
+    {
+      "borough": "Bronx",
+      "service": "fhvhv",
+      "trips": 2368365,
+      "share": 0.9969343101334878
+    },
+    {
+      "borough": "Brooklyn",
+      "service": "yellow",
+      "trips": 23978,
+      "share": 0.00466551335726473
+    },
+    {
+      "borough": "Brooklyn",
+      "service": "green",
+      "trips": 7446,
+      "share": 0.00144880358904801
+    },
+    {
+      "borough": "Brooklyn",
+      "service": "fhvhv",
+      "trips": 5107989,
+      "share": 0.9938856830536873
+    },
+    {
+      "borough": "EWR",
+      "service": "yellow",
+      "trips": 40,
+      "share": 0.975609756097561
+    },
+    {
+      "borough": "EWR",
+      "service": "green",
+      "trips": 0,
+      "share": 0.0
+    },
+    {
+      "borough": "EWR",
+      "service": "fhvhv",
+      "trips": 1,
+      "share": 0.024390243902439025
+    },
+    {
+      "borough": "Manhattan",
+      "service": "yellow",
+      "trips": 2596382,
+      "share": 0.24746901040112865
+    },
+    {
+      "borough": "Manhattan",
+      "service": "green",
+      "trips": 32317,
+      "share": 0.0030802308786354532
+    },
+    {
+      "borough": "Manhattan",
+      "service": "fhvhv",
+      "trips": 7863047,
+      "share": 0.7494507587202359
+    },
+    {
+      "borough": "Queens",
+      "service": "yellow",
+      "trips": 258246,
+      "share": 0.05988360256057671
+    },
+    {
+      "borough": "Queens",
+      "service": "green",
+      "trips": 14039,
+      "share": 0.003255445955979711
+    },
+    {
+      "borough": "Queens",
+      "service": "fhvhv",
+      "trips": 4040181,
+      "share": 0.9368609514834436
+    },
+    {
+      "borough": "Staten Island",
+      "service": "yellow",
+      "trips": 41,
+      "share": 0.0001455381895759159
+    },
+    {
+      "borough": "Staten Island",
+      "service": "green",
+      "trips": 4,
+      "share": 1.4198847763503991e-05
+    },
+    {
+      "borough": "Staten Island",
+      "service": "fhvhv",
+      "trips": 281668,
+      "share": 0.9998402629626606
+    }
+  ],
+  "coverage": [
+    {
+      "service": "yellow",
+      "active_share": 0.38020769450917863
+    },
+    {
+      "service": "green",
+      "active_share": 0.08061960832413427
+    },
+    {
+      "service": "fhvhv",
+      "active_share": 0.9523948239911689
+    }
+  ],
+  "figures": {
+    "weekly": "weekly-rhythm.png",
+    "daily": "daily-trips.png",
+    "mix": "service-mix-by-hour.png",
+    "lorenz": "zone-concentration.png",
+    "map": "pickups-by-zone.png"
+  }
+}

@@ -145,6 +145,29 @@ because the layers are defined in SQL against schema contracts, it streams large
 scans with a memory cap, and the catalog it writes is queryable directly; the benchmark is there
 to re-check that trade-off as the data grows.
 
+## Exploratory analysis
+
+`taxidemand eda report` turns the lakehouse into a written analysis — figures, tables and
+findings whose every number is computed at build time, so it regenerates for any period. The
+January 2024 report covers 22.6M pickups across yellow taxis, green taxis and Uber/Lyft:
+**[docs/eda/2024-01](docs/eda/2024-01/README.md)**.
+
+![Average pickups per hour of week, January 2024](docs/eda/2024-01/weekly-rhythm.png)
+
+- **Weekly rhythm:** a fixed hour-of-week profile explains 87% of city-wide hourly variation;
+  demand peaks on Saturday at 7 pm and is 12.5× lower at 3 am on a Tuesday.
+- **Holidays:** New Year's Day ran 13% above a normal Monday (the after-midnight rush); MLK Day
+  was indistinguishable from one.
+- **Where:** half of all pickups happen in 49 of 263 zones; JFK and LaGuardia are the two
+  busiest zones of all.
+- **Who:** Uber and Lyft carry 87% of trips — nearly all of them outside Manhattan — while
+  yellow cabs keep a quarter of Manhattan's pickups.
+
+```bash
+pip install -e ".[analysis]"
+.venv/bin/taxidemand eda report -s yellow -s green -s fhvhv --start 2024-01 --end 2024-01
+```
+
 ## Layout
 
 ```
@@ -153,7 +176,9 @@ src/taxidemand/
 ├── config.py           typed settings
 ├── cli.py              `taxidemand` command
 ├── ingest/             sources, streaming downloader, manifest, pipeline
-└── lakehouse/          contracts, bronze, silver, gold panel, catalog, benchmark
+├── lakehouse/          contracts, bronze, silver, gold panel, catalog, benchmark
+└── analysis/           EDA statistics, figures and the generated report
+docs/eda/               generated analysis reports
 tests/                  unit tests (offline; HTTP is mocked, data is synthetic)
 ```
 
