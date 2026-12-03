@@ -168,6 +168,45 @@ pip install -e ".[analysis]"
 .venv/bin/taxidemand eda report -s yellow -s green -s fhvhv --start 2024-01 --end 2024-01
 ```
 
+## Weather and the holiday calendar
+
+Two exogenous sources join the panel on its own clock:
+
+- **Hourly weather** for Central Park from the [Open-Meteo](https://open-meteo.com/) historical
+  archive (temperature, feels-like, humidity, precipitation, rain, snowfall, snow depth, cloud,
+  wind, gusts, weather code; no API key). Hours are fetched in UTC and converted to the naive
+  New York clock the TLC data uses, so every month has exactly one row per panel hour. Daylight
+  saving is handled explicitly: in the fall-back hour two real hours are merged (amounts summed,
+  states averaged), the spring-forward hour is filled (states interpolated, amounts zero), and
+  each row's `clock` says which applies. Responses are validated (shape, plausible ranges, full
+  coverage) and kept raw for audit; months are fetched only once final in the archive.
+- **A daily calendar** of US federal and New York State holidays (observed days marked), holiday
+  eves, bridge days (the Friday after a Thursday holiday) and days to/since the nearest holiday,
+  plus the two DST clock anomalies per year.
+
+```bash
+.venv/bin/taxidemand exogenous weather --start 2024-01 --end 2024-12
+.venv/bin/taxidemand exogenous calendar --start 2024-01 --end 2024-12
+```
+
+2024 fetches in under four seconds: 8,784 hours with no missing values, from −14.4 °C to
+35.5 °C, and 14 New York holidays with 4 bridge days. The weather is the archive's modelled
+(reanalysis) value for the Central Park grid cell rather than a station reading; the 16 January
+snow — the city's first measurable snow in about two years — shows as 3.8 cm against 1.4 in
+(3.6 cm) recorded at the park.
+
+A first look at the effect, with the catalog's `weather` and `demand` views: in January 2024 the
+38 hours with at least 1 mm of precipitation saw **5.2% more pickups** than usual for their hour
+of the week (dry hours: −0.7%). It is one month and few wet hours, so the models in Phase 3 will
+measure this properly.
+
+```sql
+WITH city AS (SELECT hour, sum(pickups) AS p FROM demand GROUP BY hour)
+SELECT precipitation >= 1 AS wet, count(*) AS hours,
+       avg(p / avg(p) OVER (PARTITION BY isodow(hour), hour(hour))) - 1 AS vs_typical
+FROM city JOIN weather USING (hour) GROUP BY wet;
+```
+
 ## Layout
 
 ```
@@ -177,6 +216,7 @@ src/taxidemand/
 ├── cli.py              `taxidemand` command
 ├── ingest/             sources, streaming downloader, manifest, pipeline
 ├── lakehouse/          contracts, bronze, silver, gold panel, catalog, benchmark
+├── exogenous/          Open-Meteo weather on the local clock, holiday calendar, DST anomalies
 └── analysis/           EDA statistics, figures and the generated report
 docs/eda/               generated analysis reports
 tests/                  unit tests (offline; HTTP is mocked, data is synthetic)
