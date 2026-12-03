@@ -56,12 +56,14 @@ def register_views(
     bronze_dir: Path,
     silver_dir: Path | None = None,
     gold_dir: Path | None = None,
+    exogenous_dir: Path | None = None,
 ) -> list[str]:
     """Create one view per service, a unified ``trips`` view and ``zones``; return their names.
 
     With ``silver_dir``, cleaned trips and their rejects are exposed as ``silver_trips`` and
     ``silver_rejects`` (all services, with ``service``/``month`` partition columns); with
-    ``gold_dir``, the zone × hour panel is exposed as ``demand``. Paths are
+    ``gold_dir``, the zone × hour panel is exposed as ``demand``; with ``exogenous_dir``, hourly
+    ``weather``, the daily ``calendar`` and ``clock_anomalies``. Paths are
     absolute, so a persisted catalog keeps working from any working directory.
     """
     views, unions = [], []
@@ -97,6 +99,22 @@ def register_views(
                 f"read_parquet({glob}, hive_partitioning = true, hive_types = {{'month': VARCHAR}})"
             )
             views.append("demand")
+    if exogenous_dir is not None:
+        root = exogenous_dir.resolve()
+        if any((root / "weather").glob("month=*/*.parquet")):
+            glob = literal(root / "weather" / "month=*" / "*.parquet")
+            con.execute(
+                "CREATE OR REPLACE VIEW weather AS SELECT * EXCLUDE (month) FROM "
+                f"read_parquet({glob}, hive_partitioning = true)"
+            )
+            views.append("weather")
+        for view, name in (("calendar", "calendar"), ("clock_anomalies", "clock")):
+            path = root / "calendar" / f"{name}.parquet"
+            if path.exists():
+                con.execute(
+                    f"CREATE OR REPLACE VIEW {view} AS SELECT * FROM read_parquet({literal(path)})"
+                )
+                views.append(view)
     return views
 
 
@@ -105,14 +123,16 @@ def write_catalog(
     cfg: LakehouseConfig,
     silver_dir: Path | None = None,
     gold_dir: Path | None = None,
+    exogenous_dir: Path | None = None,
 ) -> Path:
     """Persist the views in ``bronze_dir/lakehouse.duckdb`` for ad-hoc ``duckdb`` sessions."""
     path = bronze_dir / CATALOG_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
     with connect(cfg, path) as con:
         existing = con.execute(
             "SELECT view_name FROM duckdb_views() WHERE NOT internal AND schema_name = 'main'"
         ).fetchall()
         for (name,) in existing:
             con.execute(f"DROP VIEW {quote(name)}")
-        register_views(con, bronze_dir, silver_dir, gold_dir)
+        register_views(con, bronze_dir, silver_dir, gold_dir, exogenous_dir)
     return path

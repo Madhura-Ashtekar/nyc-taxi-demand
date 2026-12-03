@@ -13,6 +13,16 @@ ingest:
   backoff_s: 1.0
   workers: 4                       # parallel downloads
 
+exogenous:
+  weather:                         # Open-Meteo historical archive, no key needed
+    latitude: 40.7812              # Central Park
+    longitude: -73.9665
+    timezone: America/New_York     # converted to the TLC data's naive local clock
+    archive_lag_days: 6            # months are fetched once final in the archive
+  calendar:
+    country: US
+    subdiv: NY                     # adds New York State holidays
+
 lakehouse:
   threads: null                    # DuckDB worker threads (null = all cores)
   memory_limit: 4GB                # DuckDB spills to disk beyond this

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -47,7 +48,7 @@ class DataConfig(_Strict):
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
         return out
 
-    def layer(self, name: Literal["raw", "bronze", "silver", "gold"]) -> Path:
+    def layer(self, name: Literal["raw", "bronze", "silver", "gold", "exogenous"]) -> Path:
         return self.root / name
 
 
@@ -144,6 +145,62 @@ class ForecastConfig(_Strict):
         return sorted(set(v))
 
 
+WEATHER_VARIABLES = (
+    "temperature_2m",
+    "apparent_temperature",
+    "relative_humidity_2m",
+    "precipitation",
+    "rain",
+    "snowfall",
+    "snow_depth",
+    "cloud_cover",
+    "wind_speed_10m",
+    "wind_gusts_10m",
+    "weather_code",
+)
+
+
+class WeatherConfig(_Strict):
+    """Open-Meteo historical archive query (no API key needed)."""
+
+    base_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    latitude: float = Field(40.7812, ge=-90, le=90)  # Central Park, NYC's reference station
+    longitude: float = Field(-73.9665, ge=-180, le=180)
+    timezone: str = "America/New_York"  # the TLC timestamps' local clock
+    variables: list[str] = Field(default_factory=lambda: list(WEATHER_VARIABLES), min_length=1)
+    timeout_s: float = Field(60.0, gt=0)
+    max_retries: int = Field(4, ge=0, le=10)
+    backoff_s: float = Field(1.0, ge=0)
+    archive_lag_days: int = Field(6, ge=0)  # the archive is final a few days after the fact
+
+    @field_validator("variables")
+    @classmethod
+    def _known(cls, v: list[str]) -> list[str]:
+        unknown = sorted(set(v) - set(WEATHER_VARIABLES))
+        if unknown:
+            raise ValueError(f"unknown weather variables {unknown}")
+        return list(dict.fromkeys(v))
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown time zone {v!r}") from exc
+        return v
+
+
+class CalendarConfig(_Strict):
+    country: str = "US"
+    subdiv: str | None = "NY"  # adds New York State holidays (e.g. Lincoln's Birthday)
+
+
+class ExogenousConfig(_Strict):
+    weather: WeatherConfig = WeatherConfig()
+    calendar: CalendarConfig = CalendarConfig()
+
+
 class TrackingConfig(_Strict):
     mlflow_uri: str = "mlruns"
     experiment: str = "nyc-taxi-demand"
@@ -152,6 +209,7 @@ class TrackingConfig(_Strict):
 class Settings(_Strict):
     data: DataConfig
     ingest: IngestConfig = IngestConfig()
+    exogenous: ExogenousConfig = ExogenousConfig()
     lakehouse: LakehouseConfig = LakehouseConfig()
     forecast: ForecastConfig = ForecastConfig()
     tracking: TrackingConfig = TrackingConfig()

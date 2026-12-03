@@ -46,6 +46,8 @@ gold_app = typer.Typer(help="Build the zone × hour demand panel and benchmark e
 app.add_typer(gold_app, name="gold")
 eda_app = typer.Typer(help="Exploratory analysis of the demand panel.")
 app.add_typer(eda_app, name="eda")
+exo_app = typer.Typer(help="Hourly weather history and the holiday calendar.")
+app.add_typer(exo_app, name="exogenous")
 
 _state: dict[str, Settings] = {}
 
@@ -193,7 +195,9 @@ def bronze_build(
         typer.echo(f"zones: {report.zones} rows")
     for key, err in report.failed.items():
         typer.echo(f"  FAILED {key}: {err}", err=True)
-    catalog = write_catalog(bronze, s.lakehouse, data.layer("silver"), data.layer("gold"))
+    catalog = write_catalog(
+        bronze, s.lakehouse, data.layer("silver"), data.layer("gold"), data.layer("exogenous")
+    )
     typer.echo(f"catalog: {catalog}")
     if not report.ok:
         raise typer.Exit(1)
@@ -248,7 +252,9 @@ def silver_build(
     for key, err in report.failed.items():
         typer.echo(f"  FAILED {key}: {err}", err=True)
     _, md = write_cleaning_report(report, silver)
-    catalog = write_catalog(bronze, s.lakehouse, silver, data.layer("gold"))
+    catalog = write_catalog(
+        bronze, s.lakehouse, silver, data.layer("gold"), data.layer("exogenous")
+    )
     typer.echo(f"report: {md}\ncatalog: {catalog}")
     if not report.ok:
         raise typer.Exit(1)
@@ -274,7 +280,9 @@ def gold_build(
         )
     for month, err in report.failed.items():
         typer.echo(f"  FAILED {month}: {err}", err=True)
-    catalog = write_catalog(data.layer("bronze"), s.lakehouse, silver, gold)
+    catalog = write_catalog(
+        data.layer("bronze"), s.lakehouse, silver, gold, data.layer("exogenous")
+    )
     typer.echo(f"catalog: {catalog}")
     if not report.ok:
         raise typer.Exit(1)
@@ -332,7 +340,13 @@ def eda_report(
     target = out / period_slug(months)
     shapes = sorted((data.layer("raw") / "zones" / "shapes").rglob("*.shp"))
     with connect(s.lakehouse) as con:
-        views = register_views(con, data.layer("bronze"), data.layer("silver"), data.layer("gold"))
+        views = register_views(
+            con,
+            data.layer("bronze"),
+            data.layer("silver"),
+            data.layer("gold"),
+            data.layer("exogenous"),
+        )
         if "demand" not in views or "silver_trips" not in views:
             typer.echo(
                 "no gold/silver data; run the bronze, silver and gold builds first", err=True
@@ -343,6 +357,82 @@ def eda_report(
         f"{findings.period}: {findings.pickups:,} pickups, {len(findings.figures)} figures, "
         f"{len(findings.holidays)} holidays → {target / 'README.md'}"
     )
+
+
+def _refresh_catalog(data: DataConfig) -> None:
+    catalog = write_catalog(
+        data.layer("bronze"),
+        _state["settings"].lakehouse,
+        data.layer("silver"),
+        data.layer("gold"),
+        data.layer("exogenous"),
+    )
+    typer.echo(f"catalog: {catalog}")
+
+
+@exo_app.command("weather")
+def exogenous_weather(
+    start: StartOpt = None,
+    end: EndOpt = None,
+    force: Annotated[bool, typer.Option(help="Re-fetch months that are up to date.")] = False,
+) -> None:
+    """Fetch hourly weather per month on the local clock (Open-Meteo archive, no key)."""
+    from taxidemand.exogenous import fetch_weather, make_client
+
+    s = _state["settings"]
+    data = _scope(None, start, end)
+    cfg = s.exogenous.weather
+    with make_client(cfg) as client:
+        report = fetch_weather(
+            data.layer("raw"), data.layer("exogenous"), data.months(), cfg, client, force=force
+        )
+    typer.echo(report.summary())
+    for m in report.months:
+        clock = []
+        if m.gap_hours:
+            clock.append(f"{m.gap_hours} DST gap hour filled")
+        if m.overlap_hours:
+            clock.append(f"{m.overlap_hours} DST overlap hour merged")
+        missing = sum(m.missing.values())
+        typer.echo(
+            f"{m.month}: {m.rows} hours"
+            + (f" ({'; '.join(clock)})" if clock else "")
+            + (f", {missing} missing values" if missing else "")
+        )
+    for month in report.incomplete:
+        typer.echo(f"  {month}: not final in the archive yet")
+    for month, err in report.failed.items():
+        typer.echo(f"  FAILED {month}: {err}", err=True)
+    _refresh_catalog(data)
+    if not report.ok:
+        raise typer.Exit(1)
+
+
+@exo_app.command("calendar")
+def exogenous_calendar(start: StartOpt = None, end: EndOpt = None) -> None:
+    """Write the daily holiday calendar and the DST clock anomalies for the period."""
+    from datetime import timedelta
+
+    from taxidemand.exogenous import write_calendar
+    from taxidemand.exogenous.weather import month_range
+
+    s = _state["settings"]
+    data = _scope(None, start, end)
+    months = data.months()
+    first = month_range(months[0])[0].date()
+    last = month_range(months[-1])[1].date() - timedelta(days=1)
+    cfg = s.exogenous.calendar
+    cal, clock = write_calendar(
+        data.layer("exogenous"), first, last, cfg.country, cfg.subdiv, s.exogenous.weather.timezone
+    )
+    holidays = cal.filter(cal["is_holiday"])
+    typer.echo(
+        f"{cal.height} days {first} → {last}: {holidays.height} holidays, "
+        f"{int(cal['is_bridge_day'].sum())} bridge days, {clock.height} DST clock anomalies"
+    )
+    for row in holidays.iter_rows(named=True):
+        typer.echo(f"  {row['day']}  {row['holiday']}")
+    _refresh_catalog(data)
 
 
 if __name__ == "__main__":
