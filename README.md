@@ -207,6 +207,56 @@ SELECT precipitation >= 1 AS wet, count(*) AS hours,
 FROM city JOIN weather USING (hour) GROUP BY wet;
 ```
 
+## Feature store
+
+Every model input is declared once in a **feature registry** with what it is allowed to see. A
+forecast is made at an *origin* — the last hour whose demand is known — for the *target* hour
+`origin + horizon`, and each feature belongs to a stage that fixes its information set:
+
+| stage | features | may read |
+|---|---|---|
+| zone, city, weather | lags, rolling means/spreads/maxima, hours since the last pickup, rain and snow totals | data at or before the origin (`lookback` hours back) |
+| derived | short-vs-long trend, the zone's share of city demand | other features of the same origin |
+| target | same hour yesterday, last week, mean of the last 7 days and 4 weeks | the zone at `target − offset`, with `offset ≥ horizon` |
+| calendar, static | hour of week, holidays, eves, bridge days, DST flags, borough | facts known in advance |
+| oracle | realised weather at the target | nothing at the origin — excluded unless asked for |
+
+53 features in all, catalogued in **[docs/features.md](docs/features.md)** (generated from the
+registry). The store materialises the observed stages per (origin hour, zone) for each month,
+over a contiguous grid that starts a week before the month, so window functions never skip a
+gap: months that were not built are NULL rather than silently shifted, the spring-forward hour
+is missing rather than zero, rolling means need 90% of their window and rolling sums all of it.
+Training frames expand origins into one row per horizon and add the target, seasonal lags and
+the target hour's calendar; horizons longer than a seasonal lag's offset are refused.
+
+```bash
+.venv/bin/taxidemand features build --start 2024-01 --end 2024-02
+.venv/bin/taxidemand features audit --month 2024-02      # point-in-time recomputation check
+.venv/bin/taxidemand features frame --start 2024-02 --end 2024-02
+```
+
+**Leakage is tested, not assumed.** The tests change every input after a cutoff and check that
+no feature at or before the cutoff moves (only targets and oracle weather do); perturb a single
+hour and check that each feature changes only within its declared lookback; and recompute values
+by hand from the panel. `features audit` runs the same check on real data: it recomputes a month
+with everything after random cutoff hours hidden and requires the stored features to match —
+and a deliberately leaky feature (`lead(pickups, 1)`) fails it.
+
+January–February 2024: 378,720 origin rows × 30 stored features in 0.7 s; the audit matches at
+every cutoff; the February frame has 903,142 rows (695 origins × 263 zones × 5 horizons) with 50
+features. As a first reading of the seasonal-lag features on their own, as forecasts, over that
+frame (WAPE, lower is better):
+
+| forecast | 1 h | 6 h | 24 h |
+|---|---:|---:|---:|
+| same hour, mean of the last 4 weeks | 12.7% | 12.6% | 12.8% |
+| same hour last week | 15.6% | 15.6% | 15.8% |
+| same hour yesterday | 25.1% | 25.1% | 25.6% |
+| last observed hour | 20.3% | 64.5% | 25.6% |
+
+The weekly profile is the bar to beat; Phase 3 measures it properly with rolling-origin
+backtests per zone and horizon.
+
 ## Layout
 
 ```
@@ -217,8 +267,10 @@ src/taxidemand/
 ├── ingest/             sources, streaming downloader, manifest, pipeline
 ├── lakehouse/          contracts, bronze, silver, gold panel, catalog, benchmark
 ├── exogenous/          Open-Meteo weather on the local clock, holiday calendar, DST anomalies
+├── features/           feature registry, point-in-time store and audit, training frames
 └── analysis/           EDA statistics, figures and the generated report
 docs/eda/               generated analysis reports
+docs/features.md        generated feature catalogue
 tests/                  unit tests (offline; HTTP is mocked, data is synthetic)
 ```
 

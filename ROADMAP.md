@@ -14,7 +14,7 @@ probabilistic & hierarchical forecasts → served, monitored model.
 
 ## Phase 2 — Features
 - [x] 7. Exogenous data: hourly historical weather (Open-Meteo archive) and US/NY holiday calendar
-- [ ] 8. Feature store: point-in-time-correct lag/rolling/calendar features with a registry and leakage tests
+- [x] 8. Feature store: point-in-time-correct lag/rolling/calendar features with a registry and leakage tests
 - [ ] 9. Zone graph: spatial adjacency from the shapefile + learned flow graph from origin–destination trips
 
 ## Phase 3 — Modelling
