@@ -48,6 +48,8 @@ eda_app = typer.Typer(help="Exploratory analysis of the demand panel.")
 app.add_typer(eda_app, name="eda")
 exo_app = typer.Typer(help="Hourly weather history and the holiday calendar.")
 app.add_typer(exo_app, name="exogenous")
+features_app = typer.Typer(help="Point-in-time feature store and training frames.")
+app.add_typer(features_app, name="features")
 
 _state: dict[str, Settings] = {}
 
@@ -101,6 +103,18 @@ ServiceOpt = Annotated[
 ]
 StartOpt = Annotated[str | None, typer.Option(help="First month, YYYY-MM.")]
 EndOpt = Annotated[str | None, typer.Option(help="Last month, YYYY-MM.")]
+
+
+def _catalog(data: DataConfig) -> Path:
+    """Rewrite the DuckDB catalog with views over every layer that has been built."""
+    return write_catalog(
+        data.layer("bronze"),
+        _state["settings"].lakehouse,
+        data.layer("silver"),
+        data.layer("gold"),
+        data.layer("exogenous"),
+        data.layer("features"),
+    )
 
 
 def _scope(service: list[str] | None, start: str | None, end: str | None) -> DataConfig:
@@ -195,10 +209,7 @@ def bronze_build(
         typer.echo(f"zones: {report.zones} rows")
     for key, err in report.failed.items():
         typer.echo(f"  FAILED {key}: {err}", err=True)
-    catalog = write_catalog(
-        bronze, s.lakehouse, data.layer("silver"), data.layer("gold"), data.layer("exogenous")
-    )
-    typer.echo(f"catalog: {catalog}")
+    typer.echo(f"catalog: {_catalog(data)}")
     if not report.ok:
         raise typer.Exit(1)
     if quality:
@@ -252,10 +263,7 @@ def silver_build(
     for key, err in report.failed.items():
         typer.echo(f"  FAILED {key}: {err}", err=True)
     _, md = write_cleaning_report(report, silver)
-    catalog = write_catalog(
-        bronze, s.lakehouse, silver, data.layer("gold"), data.layer("exogenous")
-    )
-    typer.echo(f"report: {md}\ncatalog: {catalog}")
+    typer.echo(f"report: {md}\ncatalog: {_catalog(data)}")
     if not report.ok:
         raise typer.Exit(1)
 
@@ -280,10 +288,7 @@ def gold_build(
         )
     for month, err in report.failed.items():
         typer.echo(f"  FAILED {month}: {err}", err=True)
-    catalog = write_catalog(
-        data.layer("bronze"), s.lakehouse, silver, gold, data.layer("exogenous")
-    )
-    typer.echo(f"catalog: {catalog}")
+    typer.echo(f"catalog: {_catalog(data)}")
     if not report.ok:
         raise typer.Exit(1)
 
@@ -360,14 +365,7 @@ def eda_report(
 
 
 def _refresh_catalog(data: DataConfig) -> None:
-    catalog = write_catalog(
-        data.layer("bronze"),
-        _state["settings"].lakehouse,
-        data.layer("silver"),
-        data.layer("gold"),
-        data.layer("exogenous"),
-    )
-    typer.echo(f"catalog: {catalog}")
+    typer.echo(f"catalog: {_catalog(data)}")
 
 
 @exo_app.command("weather")
@@ -433,6 +431,163 @@ def exogenous_calendar(start: StartOpt = None, end: EndOpt = None) -> None:
     for row in holidays.iter_rows(named=True):
         typer.echo(f"  {row['day']}  {row['holiday']}")
     _refresh_catalog(data)
+
+
+def _store(data: DataConfig):
+    from taxidemand.features import StorePaths
+
+    return StorePaths.from_data(data)
+
+
+@features_app.command("build")
+def features_build(
+    start: StartOpt = None,
+    end: EndOpt = None,
+    force: Annotated[bool, typer.Option(help="Rebuild months that are up to date.")] = False,
+) -> None:
+    """Materialise point-in-time origin features for every month with a demand panel."""
+    from taxidemand.features import build_features
+
+    s = _state["settings"]
+    data = _scope(None, start, end)
+    paths = _store(data)
+    report = build_features(
+        paths, data.months(), s.lakehouse, s.exogenous.weather.timezone, force=force
+    )
+    typer.echo(report.summary())
+    for p in report.partitions:
+        name, rate = max(p.null_rates.items(), key=lambda kv: kv[1], default=("-", 0.0))
+        typer.echo(
+            f"{p.month}: {p.rows:,} origins × {p.features} features"
+            + (f", most NULLs: {name} {rate:.1%}" if rate else ", no NULLs")
+        )
+    for month, err in report.failed.items():
+        typer.echo(f"  FAILED {month}: {err}", err=True)
+    typer.echo(f"registry: {paths.features / 'registry.json'}\ncatalog: {_catalog(data)}")
+    if not report.ok:
+        raise typer.Exit(1)
+
+
+@features_app.command("registry")
+def features_registry(
+    out: Annotated[
+        Path | None, typer.Option(help="Write the feature catalogue as Markdown to this file.")
+    ] = None,
+) -> None:
+    """Summarise the feature registry, optionally as a Markdown catalogue."""
+    from collections import Counter
+
+    from taxidemand.features import default_registry
+    from taxidemand.features.registry import MIN_COVERAGE
+
+    s = _state["settings"]
+    reg = default_registry()
+    stages = Counter(f.stage for f in reg)
+    typer.echo(
+        f"{len(reg)} features (registry {reg.fingerprint()}): "
+        + ", ".join(f"{n} {stage}" for stage, n in stages.items())
+    )
+    typer.echo(
+        f"store lookback {reg.store_lookback()} h, target lookback {reg.target_lookback()} h, "
+        f"longest safe horizon {reg.max_horizon()} h (configured: {s.forecast.horizons})"
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            "# Feature catalogue\n\n"
+            "Generated by `taxidemand features registry --out docs/features.md` from the registry "
+            f"in `src/taxidemand/features/registry.py` (fingerprint `{reg.fingerprint()}`).\n\n"
+            "A forecast is made at an **origin** (the last observed hour) for the **target** hour "
+            "`origin + horizon`. *Observed* features read only data at or before the origin "
+            "(`lookback` hours back; for target-relative seasonal lags, hours before the target, "
+            "never fewer than the horizon); *known* features are calendar facts and zone "
+            "attributes; *oracle* features are excluded from training frames unless asked for. "
+            f"Rolling means and spreads are NULL unless {MIN_COVERAGE:.0%} of their window was "
+            "observed; rolling sums need all of it."
+            "\n\n" + reg.to_markdown() + "\n"
+        )
+        typer.echo(f"written: {out}")
+
+
+@features_app.command("audit")
+def features_audit(
+    month: Annotated[str, typer.Option(help="Month to audit, YYYY-MM.")],
+    cutoffs: Annotated[
+        int | None, typer.Option(min=1, help="Random cutoff hours (default: from config).")
+    ] = None,
+) -> None:
+    """Recompute features with everything after random cutoffs hidden; stored values must match."""
+    import random
+    from datetime import timedelta
+
+    from taxidemand.exogenous.weather import month_range
+    from taxidemand.features import FeatureError, audit_point_in_time
+
+    s = _state["settings"]
+    data = _scope(None, month, month)
+    start, end = month_range(month)
+    hours = int((end - start).total_seconds() // 3600)
+    rng = random.Random(f"{s.seed}:{month}")
+    n = cutoffs or s.features.audit_cutoffs
+    picks = sorted(start + timedelta(hours=h) for h in rng.sample(range(hours - 1), n))
+    try:
+        results = audit_point_in_time(
+            _store(data), month, picks, s.lakehouse, s.exogenous.weather.timezone
+        )
+    except FeatureError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    for r in results:
+        bad = {k: v for k, v in r.mismatches.items() if v}
+        status = "ok" if r.ok else "LEAK " + ", ".join(f"{k} ({v:,} rows)" for k, v in bad.items())
+        typer.echo(f"cutoff {r.cutoff:%Y-%m-%d %H:00}: {r.rows:,} origin rows compared, {status}")
+    if not all(r.ok for r in results):
+        raise typer.Exit(1)
+    typer.echo(f"{month}: point-in-time correct at {len(results)} cutoffs")
+
+
+@features_app.command("frame")
+def features_frame(
+    start: StartOpt = None,
+    end: EndOpt = None,
+    out: Annotated[Path | None, typer.Option(help="Parquet file to write.")] = None,
+    oracle: Annotated[
+        bool | None, typer.Option(help="Include realised weather at the target (oracle).")
+    ] = None,
+) -> None:
+    """Expand origin features into (origin, horizon) training rows with targets."""
+    from taxidemand.features import FeatureError, RegistryError, build_frame
+
+    s = _state["settings"]
+    data = _scope(None, start, end)
+    months = data.months()
+    paths = _store(data)
+    include = s.features.oracle_weather if oracle is None else oracle
+    dest = out or paths.features / "frames" / f"{months[0]}_{months[-1]}.parquet"
+    try:
+        summary = build_frame(
+            paths,
+            months,
+            s.forecast.horizons,
+            s.lakehouse,
+            s.exogenous.weather.timezone,
+            dest,
+            include_oracle=include,
+            drop_warmup=s.features.drop_warmup,
+        )
+    except (FeatureError, RegistryError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        f"{summary.rows:,} rows: {summary.origins:,} origins × {summary.zones} zones × "
+        f"horizons {summary.horizons}, {len(summary.features)} features"
+        + (" (with oracle weather)" if include else "")
+    )
+    typer.echo(f"origins {summary.first_origin} → {summary.last_origin}")
+    sparse = {k: v for k, v in summary.null_rates.items() if v > 0}
+    for name, rate in sorted(sparse.items(), key=lambda kv: -kv[1])[:5]:
+        typer.echo(f"  NULL {rate:.2%}  {name}")
+    typer.echo(f"written: {dest}")
 
 
 if __name__ == "__main__":

@@ -30,7 +30,10 @@ lakehouse:
   row_group_size: 122880
   quality:
     max_violation_rate: 0.01       # default fail threshold for a rule's violation rate
-    rule_thresholds: {}            # overrides, e.g. {"yellow.fare_non_negative": 0.03}
+    rule_thresholds:               # per-rule overrides ("service.rule" or "rule")
+      # ~1% of Uber/Lyft trips log the request a median 15 min *after* pickup, every month
+      # (0.96% Jan 2024, 1.03% Feb); a recording quirk, and silver never uses request_at.
+      fhvhv.request_before_pickup: 0.02
   cleaning:                        # silver layer
     min_trip_seconds: 60           # shorter trips are dropped (cancellations, meter errors)
     max_trip_hours: 6              # longer trips are dropped (meters left running)
@@ -42,6 +45,11 @@ forecast:
   freq: "1h"
   horizons: [1, 3, 6, 12, 24]      # hours ahead
   min_zone_trips: 500              # zones with fewer trips in the period are pooled out
+
+features:
+  oracle_weather: false            # realised weather at the target: an upper bound, not an input
+  drop_warmup: true                # drop origins without the full history their features need
+  audit_cutoffs: 3                 # random cutoff hours per month for `features audit`
 
 tracking:
   mlflow_uri: mlruns

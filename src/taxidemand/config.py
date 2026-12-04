@@ -48,7 +48,9 @@ class DataConfig(_Strict):
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
         return out
 
-    def layer(self, name: Literal["raw", "bronze", "silver", "gold", "exogenous"]) -> Path:
+    def layer(
+        self, name: Literal["raw", "bronze", "silver", "gold", "exogenous", "features"]
+    ) -> Path:
         return self.root / name
 
 
@@ -201,6 +203,16 @@ class ExogenousConfig(_Strict):
     calendar: CalendarConfig = CalendarConfig()
 
 
+class FeaturesConfig(_Strict):
+    """Feature store and training-frame options (horizons come from ``forecast``)."""
+
+    # Add realised weather at the target hour. It is not known when a forecast is made, so it
+    # only measures how much a perfect weather forecast would be worth.
+    oracle_weather: bool = False
+    drop_warmup: bool = True  # drop origins without the full history their features need
+    audit_cutoffs: int = Field(3, ge=1, le=50)  # cutoff hours checked per month by the audit
+
+
 class TrackingConfig(_Strict):
     mlflow_uri: str = "mlruns"
     experiment: str = "nyc-taxi-demand"
@@ -212,6 +224,7 @@ class Settings(_Strict):
     exogenous: ExogenousConfig = ExogenousConfig()
     lakehouse: LakehouseConfig = LakehouseConfig()
     forecast: ForecastConfig = ForecastConfig()
+    features: FeaturesConfig = FeaturesConfig()
     tracking: TrackingConfig = TrackingConfig()
     seed: int = 42
 
